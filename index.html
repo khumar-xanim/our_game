@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700&family=Lora:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/game.css?v=6">
+<link rel="stylesheet" href="css/game.css?v=7">
 </head>
 <body>
 <canvas id="game"></canvas>
@@ -242,21 +242,24 @@
 <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/shaders/CopyShader.js" crossorigin>
 <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/shaders/LuminosityHighPassShader.js" crossorigin>
 <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/shaders/OutputShader.js" crossorigin>
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/shaders/FXAAShader.js" crossorigin>
 <script type="module">
 const msg = document.getElementById('load-msg');
 try {
   const THREE = await import('three');
-  const [{EffectComposer},{RenderPass},{UnrealBloomPass},{OutputPass}] = await Promise.all([
+  const [{EffectComposer},{RenderPass},{UnrealBloomPass},{OutputPass},{ShaderPass},{FXAAShader}] = await Promise.all([
     import('three/addons/postprocessing/EffectComposer.js'),
     import('three/addons/postprocessing/RenderPass.js'),
     import('three/addons/postprocessing/UnrealBloomPass.js'),
-    import('three/addons/postprocessing/OutputPass.js')
+    import('three/addons/postprocessing/OutputPass.js'),
+    import('three/addons/postprocessing/ShaderPass.js'),
+    import('three/addons/shaders/FXAAShader.js')
   ]);
   window.THREE = THREE;
-  window.THREEX = {EffectComposer, RenderPass, UnrealBloomPass, OutputPass};
+  window.THREEX = {EffectComposer, RenderPass, UnrealBloomPass, OutputPass, ShaderPass, FXAAShader};
   // The game itself is plain scripts, so the page also runs when opened straight from disk. They download in
   // parallel and still run in order (async = false). VERSION busts browser caches after an update.
-  const VERSION = '6';
+  const VERSION = '7';
   await Promise.all(['core','audio','fx','models','world','story','combat','boss','ui','main'].map(f => new Promise((res, rej) => {
     const s = document.createElement('script');
     s.src = 'js/' + f + '.js?v=' + VERSION; s.async = false;

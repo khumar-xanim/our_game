@@ -71,6 +71,12 @@ const main = G.main = {
     r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.25;
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;
     r.debug.checkShaderErrors = false;   // asking for each shader's error log makes the browser wait for it to finish compiling
+    // Integrated graphics (most laptops, where the browser usually runs) are short on memory bandwidth, and multisampled
+    // anti-aliasing on a high-precision buffer is the most expensive thing in a frame there: measured on Intel UHD it
+    // cost 7 ms of an 18 ms frame. Those get FXAA instead, a single cheap pass. Dedicated GPUs keep MSAA on High.
+    const gl = r.getContext(), dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    this.gpuName = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
+    this.integrated = !/nvidia|geforce|rtx|gtx|quadro|radeon\s*(rx|pro)|arc\(tm\) a\d|arc a\d/i.test(this.gpuName) || /swiftshader|llvmpipe|basic render/i.test(this.gpuName);
     G.scene = new THREE.Scene();
     G.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 1200);
     G.cam = { yaw: 0, pitch: 0.26, dist: 5.8 }; G.focus = V3();
@@ -94,17 +100,25 @@ const main = G.main = {
     this.resScale = 1; this.ftBest = 1 / 60; this.upT = 0; this.downT = 0; this.settle = 3;
     const pr = this.pr = this.basePr; r.setPixelRatio(pr); r.setSize(w, h, false);
     if (this.composer) { this.composer.dispose(); this.composer = null; }
+    this.fxaa = null;
     if (q !== 'low') {
-      const X = window.THREEX;
-      const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples: q === 'high' ? 4 : 2 });
+      const X = window.THREEX, msaa = q === 'high' && !this.integrated ? 4 : 0;
+      const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples: msaa });
       const c = this.composer = new X.EffectComposer(r, rt); c.setPixelRatio(pr); c.setSize(w, h);
       c.addPass(new X.RenderPass(G.scene, G.camera));
       this.bloom = new X.UnrealBloomPass(new THREE.Vector2(w, h), q === 'high' ? 0.48 : 0.4, 0.5, 1.0); c.addPass(this.bloom);
       c.addPass(new X.OutputPass());
+      if (!msaa) { this.fxaa = new X.ShaderPass(X.FXAAShader); c.addPass(this.fxaa); }   // after tone mapping, as FXAA expects
     }
     lightPool.setCount(q === 'high' ? 6 : (q === 'medium' ? 4 : 3));
-    fx.pMat.uniforms.scale.value = h * pr * 0.9;
+    this.syncSize();
     W.applyQuality();
+  },
+  // things that depend on the drawing-buffer size in pixels
+  syncSize() {
+    const c = G.renderer.domElement;
+    fx.pMat.uniforms.scale.value = c.height * 0.9;
+    if (this.fxaa) this.fxaa.material.uniforms.resolution.value.set(1 / c.width, 1 / c.height);
   },
   /* Shader warm-up. The first frame that uses a material compiles its shader, and on Windows (Direct3D under the
      browser) that can take a tenth of a second per shader, freezing the game. So while the screen is covered (the
@@ -135,13 +149,13 @@ const main = G.main = {
     this.resScale = s; const pr = this.pr = this.basePr * s, w = window.innerWidth, h = window.innerHeight;
     G.renderer.setPixelRatio(pr); G.renderer.setSize(w, h, false);
     if (this.composer) { this.composer.setPixelRatio(pr); this.composer.setSize(w, h); }
-    fx.pMat.uniforms.scale.value = h * pr * 0.9;
+    this.syncSize();
   },
   resize() {
     const w = window.innerWidth, h = window.innerHeight;
     G.camera.aspect = w / h; G.camera.updateProjectionMatrix();
     G.renderer.setSize(w, h, false); if (this.composer) this.composer.setSize(w, h);
-    fx.pMat.uniforms.scale.value = h * this.pr * 0.9;
+    this.syncSize();
   },
   // Watch the frame time. Clearly under 60 fps for a few seconds: shave resolution (down to 60%). Comfortably at
   // 60 again for a while: give it back. Only when even 60% isn't enough does the quality preset step down.

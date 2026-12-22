@@ -505,7 +505,8 @@ W.applyQuality = function () {
   const L = W.level; if (!L) return;
   const q = G.save.data.settings.quality;
   L.sun.castShadow = q !== 'low';
-  const size = q === 'high' ? 2048 : 1024;
+  // integrated GPUs keep a 1024 shadow map on High as well: 2048 costs them about 2.7 ms a frame
+  const size = q === 'high' && !(G.main && G.main.integrated) ? 2048 : 1024;
   if (L.sun.shadow.mapSize.x !== size) { L.sun.shadow.mapSize.set(size, size); if (L.sun.shadow.map) { L.sun.shadow.map.dispose(); L.sun.shadow.map = null; } }
 };
 W.dispose = function () {

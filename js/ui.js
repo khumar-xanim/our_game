@@ -92,7 +92,7 @@ const ui = G.ui = {
   /* ---- settings ---- */
   setSetting(k, v) {
     G.save.data.settings[k] = v; G.save.store(); this.syncSettings(); G.audio.sfx('ui');
-    if (k === 'quality') G.main.applyQuality();
+    if (k === 'quality') { G.main.applyQuality(); G.main.warm(); }
     if (k === 'difficulty') G.game.maxTokens = G.CFG.difficulty[v].tokens;
   },
   syncSettings() {
