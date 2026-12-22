@@ -72,24 +72,32 @@ function builder(L) {
   return b;
 }
 
+// The sky shader and the reflection setup below are made once and reused by every level: rebuilding them per level
+// meant recompiling their shaders each time, a visible hitch on every chapter start.
+let SKY_MAT = null, ENV = null;
 function makeSky(L, top, horizon, ground) {
-  const m = new THREE.ShaderMaterial({
-    uniforms: { top: { value: new THREE.Color(top) }, horizon: { value: new THREE.Color(horizon) }, ground: { value: new THREE.Color(ground) }, flash: { value: 0 } },
+  const m = SKY_MAT || (SKY_MAT = new THREE.ShaderMaterial({
+    uniforms: { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, ground: { value: new THREE.Color() }, flash: { value: 0 } },
     vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
     fragmentShader: 'uniform vec3 top; uniform vec3 horizon; uniform vec3 ground; uniform float flash; varying vec3 vP;\nvoid main(){ float h = normalize(vP).y; vec3 c = mix(horizon, top, smoothstep(0.0, 0.55, h)); c = mix(ground, c, smoothstep(-0.12, 0.02, h)); c += flash * vec3(0.5,0.6,0.8) * smoothstep(-0.1,0.6,h); gl_FragColor = vec4(c,1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}',
     side: THREE.BackSide, depthWrite: false, fog: false
-  });
+  }));
+  m.uniforms.top.value.set(top); m.uniforms.horizon.value.set(horizon); m.uniforms.ground.value.set(ground); m.uniforms.flash.value = 0;
   const s = new THREE.Mesh(new THREE.SphereGeometry(480, 24, 14), m); s.renderOrder = -10; L.group.add(s); L.sky = s; L.skyMat = m;
   return m;
 }
 function makeEnv(L, top, horizon, warm) {
   // a tiny scene just for reflections
-  const sc = new THREE.Scene();
-  const sm = new THREE.Mesh(new THREE.SphereGeometry(50, 16, 10), new THREE.ShaderMaterial({ uniforms: { top: { value: new THREE.Color(top) }, horizon: { value: new THREE.Color(horizon) } }, vertexShader: 'varying vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }', fragmentShader: 'uniform vec3 top; uniform vec3 horizon; varying vec3 vP; void main(){ float h=normalize(vP).y; gl_FragColor=vec4(mix(horizon*0.5, top, smoothstep(-0.2,0.7,h)),1.0); }', side: THREE.BackSide }));
-  sc.add(sm);
-  for (let i = 0; i < 5; i++) { const p = new THREE.Mesh(new THREE.BoxGeometry(6, 3, 0.2), new THREE.MeshBasicMaterial({ color: new THREE.Color(warm).multiplyScalar(3) })); const a = i * 1.3; p.position.set(Math.sin(a) * 30, 6 + i * 3, Math.cos(a) * 30); p.lookAt(0, 0, 0); sc.add(p); }
-  const pm = new THREE.PMREMGenerator(G.renderer); const rt = pm.fromScene(sc, 0.035); pm.dispose();
-  sm.geometry.dispose(); sm.material.dispose();
+  if (!ENV) {
+    const sc = new THREE.Scene();
+    const sm = new THREE.Mesh(new THREE.SphereGeometry(50, 16, 10), new THREE.ShaderMaterial({ uniforms: { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() } }, vertexShader: 'varying vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }', fragmentShader: 'uniform vec3 top; uniform vec3 horizon; varying vec3 vP; void main(){ float h=normalize(vP).y; gl_FragColor=vec4(mix(horizon*0.5, top, smoothstep(-0.2,0.7,h)),1.0); }', side: THREE.BackSide }));
+    sc.add(sm);
+    const panelM = new THREE.MeshBasicMaterial(), panelG = new THREE.BoxGeometry(6, 3, 0.2);
+    for (let i = 0; i < 5; i++) { const p = new THREE.Mesh(panelG, panelM); const a = i * 1.3; p.position.set(Math.sin(a) * 30, 6 + i * 3, Math.cos(a) * 30); p.lookAt(0, 0, 0); sc.add(p); }
+    ENV = { sc, sm, panelM, pm: new THREE.PMREMGenerator(G.renderer) };
+  }
+  ENV.sm.material.uniforms.top.value.set(top); ENV.sm.material.uniforms.horizon.value.set(horizon); ENV.panelM.color.set(warm).multiplyScalar(3);
+  const rt = ENV.pm.fromScene(ENV.sc, 0.035);
   L.envRT = rt; return rt.texture;
 }
 function makeRain(L, count, area, height) {
@@ -503,9 +511,12 @@ W.applyQuality = function () {
 W.dispose = function () {
   const L = W.level; if (!L) return;
   G.scene.remove(L.group);
+  // Geometry and textures are freed; materials are deliberately not disposed. Disposing them would also throw away
+  // their compiled shader programs, and the next level (often the very same street) would compile them all again.
+  const keepTex = new Set(Object.values(TEX));
   L.group.traverse(o => {
     if (o.geometry) o.geometry.dispose();
-    if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const m of ms) { for (const k of ['map', 'emissiveMap']) if (m[k] && !Object.values(TEX).includes(m[k])) m[k].dispose(); m.dispose(); } }
+    if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const m of ms) for (const k of ['map', 'emissiveMap']) if (m[k] && !keepTex.has(m[k])) m[k].dispose(); }
   });
   if (L.envRT) L.envRT.dispose();
   W.level = null; W.arena = null;

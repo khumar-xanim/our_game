@@ -70,6 +70,7 @@ const main = G.main = {
     const r = G.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
     r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.25;
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;
+    r.debug.checkShaderErrors = false;   // asking for each shader's error log makes the browser wait for it to finish compiling
     G.scene = new THREE.Scene();
     G.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 1200);
     G.cam = { yaw: 0, pitch: 0.26, dist: 5.8 }; G.focus = V3();
@@ -90,7 +91,7 @@ const main = G.main = {
   applyQuality() {
     const q = G.save.data.settings.quality, r = G.renderer, w = window.innerWidth, h = window.innerHeight;
     this.basePr = q === 'high' ? Math.min(window.devicePixelRatio || 1, 1.5) : (q === 'medium' ? 1 : 0.8);
-    this.resScale = 1; this.ftBest = 1 / 60; this.upT = 0;
+    this.resScale = 1; this.ftBest = 1 / 60; this.upT = 0; this.downT = 0; this.settle = 3;
     const pr = this.pr = this.basePr; r.setPixelRatio(pr); r.setSize(w, h, false);
     if (this.composer) { this.composer.dispose(); this.composer = null; }
     if (q !== 'low') {
@@ -105,6 +106,30 @@ const main = G.main = {
     fx.pMat.uniforms.scale.value = h * pr * 0.9;
     W.applyQuality();
   },
+  /* Shader warm-up. The first frame that uses a material compiles its shader, and on Windows (Direct3D under the
+     browser) that can take a tenth of a second per shader, freezing the game. So while the screen is covered (the
+     loading screen, or black between chapters) every shader the scene will need is compiled in the background
+     (KHR_parallel_shader_compile, via compileAsync) along with one of every enemy, then one hidden frame is drawn so
+     the shadow and post-processing shaders are ready too. */
+  async warm() {
+    const r = G.renderer;
+    if (!this.zoo) {
+      this.zoo = new THREE.Group(); this.zoo.position.y = -500;
+      for (const b of ['buildSnip', 'buildSpitter', 'buildBulwark', 'buildShearer', 'buildPylon']) this.zoo.add(G.models[b]().root);
+    }
+    this.warming = true;
+    G.scene.add(this.zoo); lightPool.update(0);
+    // Shaders differ depending on whether they draw to the screen or into the post-processing buffer (colour space,
+    // tone mapping), so compile against the buffer the scene really renders into.
+    r.setRenderTarget(this.composer ? this.composer.renderTarget1 : null);
+    let p; try { p = r.compileAsync(G.scene, G.camera); } catch (e) { p = null; }
+    r.setRenderTarget(null);
+    try { if (p) await p; } catch (e) {}
+    G.scene.remove(this.zoo);
+    lightPool.update(0);
+    try { if (this.composer) this.composer.render(); else r.render(G.scene, G.camera); } catch (e) {}
+    this.warming = false;
+  },
   // dynamic resolution: render fewer pixels for a while rather than drop frames
   setRes(s) {
     this.resScale = s; const pr = this.pr = this.basePr * s, w = window.innerWidth, h = window.innerHeight;
@@ -118,23 +143,29 @@ const main = G.main = {
     G.renderer.setSize(w, h, false); if (this.composer) this.composer.setSize(w, h);
     fx.pMat.uniforms.scale.value = h * this.pr * 0.9;
   },
-  // Watch the frame time. Well under 60 fps: shave resolution (down to 60%). Comfortably at it again: give it back.
-  // Only when even 60% isn't enough does the quality preset step down.
+  // Watch the frame time. Clearly under 60 fps for a few seconds: shave resolution (down to 60%). Comfortably at
+  // 60 again for a while: give it back. Only when even 60% isn't enough does the quality preset step down.
+  // Every change reallocates the render buffers (itself a small hitch), so it reacts to trends, never to one bad frame,
+  // and not at all in the first seconds after a load, when frames are slow for reasons that pass.
   pace(raw, st) {
-    if (st !== 'play' && st !== 'cine') { this.resT = 0; this.slowFor = 0; return; }
+    if (st !== 'play' && st !== 'cine') { this.resT = 0; this.slowFor = 0; this.downT = 0; this.settle = 3; return; }
+    if (this.settle > 0) { this.settle -= raw; this.ftAvg = 1 / 60; return; }
+    if (raw > 0.1) return;                                   // a one-off spike is not a trend
     this.ftAvg += (raw - this.ftAvg) * 0.05;
     this.ftBest = Math.min(this.ftBest + (this.ftAvg - this.ftBest) * 0.0005, this.ftAvg);
     const target = U.clamp(this.ftBest, 1 / 60, 1 / 50);   // aim for 60 fps (or a 50 Hz screen's own rate) — not 144
     if ((this.resT += raw) < 1.5) return; this.resT = 0;
     if (this.ftAvg > target * 1.2) {
       this.upT = 0;
-      if (this.resScale > 0.61) this.setRes(Math.max(0.6, this.resScale - 0.1));
-      else if (st === 'play' && this.ftAvg > 1 / 34 && (this.slowFor += 1.5) > 6) {
+      if ((this.downT = (this.downT || 0) + 1.5) < 3) return;   // slow for two checks in a row
+      this.downT = 0;
+      if (this.resScale > 0.61) this.setRes(Math.max(0.6, this.resScale - 0.15));
+      else if (st === 'play' && this.ftAvg > 1 / 34 && (this.slowFor += 3) > 6) {
         this.slowFor = 0; const q = G.save.data.settings.quality;
         if (q !== 'low') { G.save.data.settings.quality = q === 'high' ? 'medium' : 'low'; this.applyQuality(); G.ui.syncSettings(); G.ui.prompt('Graphics lowered to keep things smooth. You can change this in <b>Settings</b>.', 6); }
       }
-    } else if (this.ftAvg < target * 1.08 && this.resScale < 1) { this.slowFor = 0; if ((this.upT += 1.5) >= 6) { this.upT = 0; this.setRes(Math.min(1, this.resScale + 0.1)); } }
-    else { this.upT = 0; this.slowFor = 0; }
+    } else if (this.ftAvg < target * 1.08 && this.resScale < 1) { this.slowFor = 0; this.downT = 0; if ((this.upT += 1.5) >= 9) { this.upT = 0; this.setRes(Math.min(1, this.resScale + 0.1)); } }
+    else { this.upT = 0; this.slowFor = 0; this.downT = 0; }
   },
 
   /* ---- frame ---- */
@@ -164,7 +195,7 @@ const main = G.main = {
     this.fill.position.copy(G.focus); this.fill.position.y += 2.6; this.fill.intensity = 9;
     fx.update(dt, raw, G.camera); G.game.updateThread(raw); G.audio.update(); G.story.updateBarks(raw);
     lightPool.update(raw);
-    if (this.composer) this.composer.render(); else G.renderer.render(G.scene, G.camera);
+    if (!this.warming) { if (this.composer) this.composer.render(); else G.renderer.render(G.scene, G.camera); }
     this.pace(raw, G.state);
     G.input.endFrame();
   },
@@ -238,7 +269,7 @@ const main = G.main = {
     W.build(n);
     this.run = { chapter: n, enc: 0, fight: null, wave: 0, queue: [], spawnT: 0, gap: 0, checkpoint: 0, done: false, endT: 0, tut: {}, exitShown: false };
     this.resetStage(n);
-    lightPool.update(0); try { G.renderer.compile(G.scene, G.camera); } catch (e) {}
+    await this.warm();   // the screen is black here anyway
     const open = G.scenes['ch' + n + '_open'];
     if (open) { const p = G.cine.play(open); G.ui.fade(false, 0.9); await p; await G.ui.fade(true, 0.35); }
     // hand over to the player
@@ -382,15 +413,16 @@ const main = G.main = {
 
   async toTitle(first) {
     if (this.busy) return; this.busy = true;
-    if (!first) { G.state = 'fade'; G.input.releaseLock(); await G.ui.fade(true, 0.4); }
-    G.ui.show(null); G.ui.showHud(false); G.ui.prompt(''); G.game.clear(); G.boss = null;
+    if (!first) { G.state = 'fade'; G.input.releaseLock(); await G.ui.fade(true, 0.4); G.ui.show(null); }   // on first boot the loading screen stays up until the warm-up is done
+    G.ui.showHud(false); G.ui.prompt(''); G.game.clear(); G.boss = null;
     W.build(1); this.run = null;
     for (let i = 0; i < 3; i++) { W.powerZone(i, true); W.level.zones[i].pow = 0.98; }
     this.resetStage(1); G.story.bobbin = true;
     G.kade.place(2.7, -2.6, -0.9); G.wren.place(1.3, -3.4, -0.5); G.kade.cine.look = 'wren'; G.wren.cine.pose = 'crossed'; G.wren.model.setExpression('smirk'); G.kade.model.setExpression('soft');
     G.fuse.cineAt(2.0, -1.9, -1.2); G.bobbin.cineAt(0.8, -3.3, 1.9, -0.5); G.kade.model.setCharge(0.4);
-    G.state = 'title'; G.ui.refreshTitle(); G.ui.show('scr-title'); G.audio.setMusic('menu');
-    lightPool.update(0); try { G.renderer.compile(G.scene, G.camera); } catch (e) {}
+    G.state = 'title'; this.updateTitle(0);
+    await this.warm();
+    G.ui.refreshTitle(); G.ui.show('scr-title'); G.audio.setMusic('menu');
     G.ui.fade(false, 0.9);
     this.busy = false;
   }
