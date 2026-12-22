@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Red Thread, Live Wire</title>
+<meta name="claude:search" content="Red Thread, Live Wire is a third-person 3D action game with story cutscenes, played in the browser. You switch between an electrician who fights with lightning whips and a knitter who fights with a silk hook, with two pet companions, four chapters and a boss fight. Dark, rainy, earthy visuals with electric blue and silk red accents. Also describable as a tag-team character action game or hack and slash brawler.">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700&family=Lora:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/game.css?v=4">
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="ui">
+  <!-- ======= HUD ======= -->
+  <div id="hud" class="hidden">
+    <div id="vignette"></div>
+    <div id="dmg-layer"></div>
+    <div id="reticle"><i></i><i></i><i></i><i></i></div>
+
+    <div id="hud-top">
+      <div id="objective"></div>
+      <div id="bossbar" class="hidden">
+        <div class="boss-name">OREN VALE &mdash; THE CUTTER</div>
+        <div class="bar boss-hp"><div class="fill" id="boss-hp"></div></div>
+        <div class="bar boss-ins"><div class="fill" id="boss-ins"></div></div>
+        <div class="boss-state" id="boss-state"></div>
+      </div>
+    </div>
+
+    <div id="bark"></div>
+    <div id="combo"><span id="combo-n"></span><small>HITS</small></div>
+    <div id="prompt"></div>
+
+    <div id="hud-chars">
+      <div class="char" id="card-kade">
+        <div class="char-head"><span class="pip"></span><span class="char-name" id="name-kade">KADE</span><span class="char-tag" id="tag-kade"></span></div>
+        <div class="bar hp"><div class="fill" id="hp-kade"></div><div class="ghost" id="hpg-kade"></div></div>
+        <div class="bar en"><div class="fill" id="en-kade"></div></div>
+      </div>
+      <div class="char" id="card-wren">
+        <div class="char-head"><span class="pip"></span><span class="char-name" id="name-wren">WREN</span><span class="char-tag" id="tag-wren"></span></div>
+        <div class="bar hp"><div class="fill" id="hp-wren"></div><div class="ghost" id="hpg-wren"></div></div>
+        <div class="bar en"><div class="fill" id="en-wren"></div></div>
+      </div>
+      <div id="pets"><span id="pet-fuse" class="pet">FUSE</span><span id="pet-bobbin" class="pet">BOBBIN</span></div>
+    </div>
+
+    <div id="sync" class="hidden">
+      <div class="sync-label" id="sync-label">SYNC</div>
+      <div class="sync-track"><span class="knot k-blue"></span><div class="sync-fill" id="sync-fill"></div><span class="knot k-red"></span></div>
+    </div>
+
+    <div id="abilities"></div>
+    <div id="scrap"><span class="nut"></span><span id="scrap-n">0</span></div>
+  </div>
+
+  <div id="banner"><div id="banner-main"></div><div id="banner-sub"></div></div>
+
+  <!-- ======= CUTSCENE ======= -->
+  <div id="cine" class="hidden">
+    <div class="bar-top"></div>
+    <div class="bar-bot"></div>
+    <div id="cine-card"></div>
+    <div id="dialogue">
+      <div id="dlg-name"></div>
+      <div id="dlg-text"></div>
+      <div id="dlg-next">&#9656;</div>
+    </div>
+    <button id="cine-skip" type="button">Skip cutscene <kbd>Esc</kbd></button>
+  </div>
+
+  <div id="flash"></div>
+  <div id="fade"></div>
+
+  <!-- ======= SCREENS ======= -->
+  <section id="scr-loading" class="screen show">
+    <div class="load-box"><div class="thread-logo small"></div><p id="load-msg">Stringing the loom&hellip;</p></div>
+  </section>
+
+  <section id="scr-title" class="screen">
+    <div class="title-wrap">
+      <div class="kicker">A tag-team action story</div>
+      <h1><span class="t-red">Red Thread,</span><br><span class="t-blue">Live Wire</span></h1>
+      <div class="thread-logo"></div>
+      <nav class="menu">
+        <button type="button" data-act="continue" class="hidden">Continue</button>
+        <button type="button" data-act="new">New Game</button>
+        <button type="button" data-act="chapters">Chapters</button>
+        <button type="button" data-act="controls">Controls</button>
+        <button type="button" data-act="settings">Settings</button>
+      </nav>
+      <p class="hint">Keyboard &amp; mouse or gamepad &middot; best with sound on</p>
+    </div>
+  </section>
+
+  <section id="scr-chapters" class="screen">
+    <div class="panel">
+      <h2>Chapters</h2>
+      <div id="chapter-list" class="menu"></div>
+      <nav class="menu row"><button type="button" data-act="back">Back</button></nav>
+    </div>
+  </section>
+
+  <section id="scr-controls" class="screen">
+    <div class="panel wide">
+      <h2>Controls</h2>
+      <div class="ctl-grid">
+        <div>
+          <h3>Keyboard &amp; Mouse</h3>
+          <table>
+            <tr><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></td><td>Move</td></tr>
+            <tr><td><kbd>Mouse</kbd> / <kbd>&larr;</kbd><kbd>&rarr;</kbd></td><td>Camera</td></tr>
+            <tr><td><kbd>Space</kbd></td><td>Jump</td></tr>
+            <tr><td><kbd>Shift</kbd></td><td>Dodge (brief invulnerability)</td></tr>
+            <tr><td><kbd>LMB</kbd> / <kbd>J</kbd></td><td>Light attack (3-hit combo)</td></tr>
+            <tr><td><kbd>RMB</kbd> / <kbd>K</kbd></td><td>Heavy attack (also in the air)</td></tr>
+            <tr><td><kbd>E</kbd></td><td>Power 1 &mdash; Chain Lightning / Hook &amp; Yank</td></tr>
+            <tr><td><kbd>Q</kbd></td><td>Power 2 &mdash; Arc Pulse / Stitch</td></tr>
+            <tr><td><kbd>F</kbd></td><td>Guard &mdash; Absorb &amp; Reflect / Tape-Measure Parry</td></tr>
+            <tr><td><kbd>Tab</kbd> / <kbd>C</kbd></td><td>Switch character (tag in)</td></tr>
+            <tr><td><kbd>R</kbd></td><td>Red Thread (tag-team ultimate, when Sync is full)</td></tr>
+            <tr><td><kbd>T</kbd> / <kbd>MMB</kbd></td><td>Lock on / off</td></tr>
+            <tr><td><kbd>Esc</kbd> / <kbd>P</kbd></td><td>Pause</td></tr>
+          </table>
+        </div>
+        <div>
+          <h3>Gamepad</h3>
+          <table>
+            <tr><td><kbd>L stick</kbd></td><td>Move</td></tr>
+            <tr><td><kbd>R stick</kbd></td><td>Camera</td></tr>
+            <tr><td><kbd>A</kbd></td><td>Jump</td></tr>
+            <tr><td><kbd>B</kbd></td><td>Dodge</td></tr>
+            <tr><td><kbd>X</kbd> / <kbd>Y</kbd></td><td>Light / Heavy</td></tr>
+            <tr><td><kbd>RB</kbd> / <kbd>RT</kbd></td><td>Power 1 / Power 2</td></tr>
+            <tr><td><kbd>LB</kbd></td><td>Guard</td></tr>
+            <tr><td><kbd>LT</kbd></td><td>Switch character</td></tr>
+            <tr><td><kbd>D-pad &uarr;</kbd></td><td>Red Thread ultimate</td></tr>
+            <tr><td><kbd>R3</kbd></td><td>Lock on</td></tr>
+            <tr><td><kbd>Start</kbd></td><td>Pause / skip cutscene</td></tr>
+          </table>
+          <h3>How they work together</h3>
+          <ul class="tips">
+            <li><b class="t-red">Wren</b> binds and hooks. <b class="t-blue">Kade</b> shocks. Bound enemies take <b>double</b> electric damage.</li>
+            <li>Hook an enemy with Wren, then switch: Kade runs current down the silk &mdash; <b>Live Wire</b>.</li>
+            <li>Shock enemies with Kade, then switch: Wren skewers the stunned &mdash; <b>Pincushion</b>.</li>
+            <li>Kade's Guard catches energy bolts and throws them back. Getting hit charges his quartz.</li>
+            <li>Shields block lightning. Wren's hook rips them off.</li>
+          </ul>
+        </div>
+      </div>
+      <nav class="menu row"><button type="button" data-act="back">Back</button></nav>
+    </div>
+  </section>
+
+  <section id="scr-settings" class="screen">
+    <div class="panel">
+      <h2>Settings</h2>
+      <div class="set-grid">
+        <label>Difficulty</label>
+        <div class="seg" data-set="difficulty"><button type="button" data-v="story">Story</button><button type="button" data-v="normal">Normal</button><button type="button" data-v="hard">Hard</button></div>
+        <label>Graphics</label>
+        <div class="seg" data-set="quality"><button type="button" data-v="low">Low</button><button type="button" data-v="medium">Medium</button><button type="button" data-v="high">High</button></div>
+        <label for="set-master">Master volume</label><input type="range" id="set-master" min="0" max="100" data-range="master">
+        <label for="set-music">Music</label><input type="range" id="set-music" min="0" max="100" data-range="music">
+        <label for="set-sfx">Effects</label><input type="range" id="set-sfx" min="0" max="100" data-range="sfx">
+        <label for="set-sens">Camera sensitivity</label><input type="range" id="set-sens" min="20" max="200" data-range="sens">
+        <label>Invert camera Y</label>
+        <div class="seg" data-set="invertY"><button type="button" data-v="off">Off</button><button type="button" data-v="on">On</button></div>
+        <label>Screen shake</label>
+        <div class="seg" data-set="shake"><button type="button" data-v="off">Off</button><button type="button" data-v="on">On</button></div>
+        <label>Damage numbers</label>
+        <div class="seg" data-set="numbers"><button type="button" data-v="off">Off</button><button type="button" data-v="on">On</button></div>
+      </div>
+      <nav class="menu row"><button type="button" data-act="back">Back</button></nav>
+    </div>
+  </section>
+
+  <section id="scr-pause" class="screen dim">
+    <div class="panel narrow">
+      <h2>Paused</h2>
+      <nav class="menu">
+        <button type="button" data-act="resume">Resume</button>
+        <button type="button" data-act="controls">Controls</button>
+        <button type="button" data-act="settings">Settings</button>
+        <button type="button" data-act="retry">Restart from checkpoint</button>
+        <button type="button" data-act="quit">Quit to title</button>
+      </nav>
+    </div>
+  </section>
+
+  <section id="scr-upgrade" class="screen dim">
+    <div class="panel wide">
+      <h2>The Workbench</h2>
+      <p class="sub" id="upg-sub">Spend scrap. Everything here is permanent.</p>
+      <div class="upg-scrap"><span class="nut"></span><span id="upg-scrap-n">0</span> scrap</div>
+      <div id="upg-list"></div>
+      <nav class="menu row"><button type="button" data-act="upg-done">Onward</button></nav>
+    </div>
+  </section>
+
+  <section id="scr-over" class="screen dim">
+    <div class="panel narrow">
+      <h2 class="t-red">The thread went slack</h2>
+      <p class="sub" id="over-line">Both of them are down.</p>
+      <nav class="menu">
+        <button type="button" data-act="retry">Tie it again &mdash; retry from checkpoint</button>
+        <button type="button" data-act="quit">Quit to title</button>
+      </nav>
+    </div>
+  </section>
+
+  <section id="scr-win" class="screen">
+    <div class="panel narrow center">
+      <div class="thread-logo"></div>
+      <h2>The lights are back on</h2>
+      <p class="sub">Thank you for playing. This one was made for two.</p>
+      <div id="win-stats"></div>
+      <nav class="menu"><button type="button" data-act="quit">Back to title</button></nav>
+    </div>
+  </section>
+</div>
+
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+}}
+</script>
+<script type="module">
+const msg = document.getElementById('load-msg');
+try {
+  const THREE = await import('three');
+  const [{EffectComposer},{RenderPass},{UnrealBloomPass},{OutputPass}] = await Promise.all([
+    import('three/addons/postprocessing/EffectComposer.js'),
+    import('three/addons/postprocessing/RenderPass.js'),
+    import('three/addons/postprocessing/UnrealBloomPass.js'),
+    import('three/addons/postprocessing/OutputPass.js')
+  ]);
+  window.THREE = THREE;
+  window.THREEX = {EffectComposer, RenderPass, UnrealBloomPass, OutputPass};
+  // The game itself is plain scripts, so the page also runs when opened straight from disk. They download in
+  // parallel and still run in order (async = false). VERSION busts browser caches after an update.
+  const VERSION = '4';
+  await Promise.all(['core','audio','fx','models','world','story','combat','boss','ui','main'].map(f => new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'js/' + f + '.js?v=' + VERSION; s.async = false;
+    s.onload = res; s.onerror = () => rej(new Error('Could not load js/' + f + '.js'));
+    document.body.appendChild(s);
+  })));
+  window.G.main.boot();
+} catch (err) {
+  console.error(err);
+  msg.textContent = 'Could not start: ' + (err && err.message ? err.message : err) + ' — the 3D library loads from the internet, so check the connection and reload.';
+}
+</script>
+</body>
+</html>
